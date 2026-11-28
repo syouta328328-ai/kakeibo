@@ -95,6 +95,14 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 #suilist input{width:22px;height:22px;accent-color:var(--acc)}
 #suilist .num{margin-left:auto;font-weight:700}
 #suilist .dup{color:var(--mute);font-size:13px}
+#pplist li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line)}
+#pplist input{width:22px;height:22px;accent-color:var(--acc);grid-row:span 2}
+#pplist .shop{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pplist .shop small{color:var(--mute);margin-right:6px}
+#pplist .num{font-weight:700;text-align:right}
+#pplist .num.in{color:var(--in)}
+#pplist select{font:inherit;font-size:14px;min-height:36px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 6px;justify-self:start}
+#pplist .dup{color:var(--mute);font-size:12px;text-align:right}
 #paste{display:block;width:100%;margin-top:10px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
 .note,#status{font-size:13px;color:var(--mute);margin:8px 0 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,140px);background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;gap:10px;align-items:center;font-size:15px;width:max-content;max-width:calc(100% - 32px);transition:transform .25s;z-index:5}
@@ -123,6 +131,16 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
   </form>
   <div class="opts"><label for="d">日付</label><input type="date" id="d"><span id="need"></span></div>
 </section>
+
+<h2>PayPay</h2>
+<div class="exp"><button id="pp" type="button">PayPayの取引履歴CSVを取り込む</button></div>
+<input type="file" id="ppf" accept=".csv,text/csv,text/comma-separated-values" hidden>
+<div id="ppbox" hidden>
+  <p id="ppmsg" class="note"></p>
+  <ul id="pplist"></ul>
+  <div class="exp"><button id="ppgo" type="button" hidden>登録</button><button id="ppclose" type="button">閉じる</button></div>
+</div>
+<p class="note">PayPayアプリの「取引履歴 → 取引履歴のダウンロード」で取ったCSVを選ぶと、お店の名前からカテゴリを自動で振り分けます。カテゴリを直したお店は次から覚えます。手入力済みらしいものは最初からチェックを外してあります。</p>
 
 <h2>Suica</h2>
 <div class="exp"><button id="sui" type="button">Suicaのスクショから交通費を取り込む</button></div>
@@ -375,6 +393,92 @@ $("suigo").addEventListener("click",()=>{
   for(const r of pick)all.push({id:"e"+Date.now().toString(36)+(k++).toString(36)+Math.random().toString(36).slice(2,5),date:r.date,ym:r.date.slice(0,7),y:+r.date.slice(0,4),type:"out",amount:r.amount,pay:"Suica",cat:"交通費",memo:"電車",ref:r.ref,ts:Date.now()+k});
   lsSave();render();drawSui();
   toast(`${pick.length}件を交通費として登録しました（${yen(pick.reduce((s,r)=>s+r.amount,0))}）`);
+});
+
+/* ---------- PayPay CSV ---------- */
+const PPKW={
+ "買い物食費":"セブン イレブン ローソン ファミリーマート ファミマ ミニストップ デイリー ポプラ スーパー ライフ イオン まいばすけっと 業務スーパー 西友 イトーヨーカドー マルエツ オーケー コープ 生協 成城石井 ドン・キホーテ 肉 青果 ベーカリー パン",
+ "外食":"マクドナルド スターバックス スタバ ドトール タリーズ コメダ 吉野家 すき家 松屋 なか卯 ガスト サイゼリヤ 丸亀 ケンタッキー モスバーガー ミスタードーナツ 珈琲 コーヒー カフェ 食堂 ラーメン 寿司 鳥貴族 居酒屋 くら寿司 スシロー 餃子 カレー 天丼 てんや 日高屋 バーガー ピザ 出前館 ウーバー Uber",
+ "買い物":"ダイソー セリア キャンドゥ 無印 ニトリ マツモトキヨシ マツキヨ ウエルシア ツルハ スギ薬局 サンドラッグ ココカラ ドラッグ ヨドバシ ビックカメラ ケーズ ヤマダ ロフト ハンズ Amazon アマゾン 楽天 ヤフー Yahoo",
+ "服":"ユニクロ ジーユー GU しまむら ZARA H&M ABCマート ワークマン ライトオン",
+ "カラオケ・スタジオ":"カラオケ まねきねこ ビッグエコー ジャンカラ ジョイサウンド JOYSOUND 歌広場 スタジオ studio",
+ "交友・娯楽費":"映画 シネマ TOHO イオンシネマ ゲーム ボウリング ラウンドワン ネットカフェ 漫画喫茶 ブックオフ 本屋 書店 TSUTAYA ツタヤ",
+ "交通費":"JR 鉄道 電鉄 タクシー バス GO 駐車場 パーキング タイムズ 東急 小田急 京王 メトロ",
+ "医療":"病院 クリニック 医院 歯科 薬局 調剤 眼科 内科 整骨 皮膚科"
+};
+const PPL=Object.entries(PPKW).flatMap(([c,w])=>w.split(" ").map(x=>[c,key(x)])).sort((a,b)=>b[1].length-a[1].length);
+const LEARN=LS+"-shops";
+const learned=(()=>{try{return JSON.parse(localStorage.getItem(LEARN)||"{}")}catch(e){return {}}})();
+const shopKey=shop=>key(shop||"").trim().split(/\s+/)[0]||"";
+const guessCat=shop=>{const k=key(shop||"");if(learned[shopKey(shop)])return learned[shopKey(shop)];for(const [c,w] of PPL)if(k.includes(w))return c;return "その他";};
+let ppRows=[];
+function decodeCSV(buf){
+  let t=new TextDecoder("utf-8").decode(buf);
+  if(/�/.test(t)){try{t=new TextDecoder("shift_jis").decode(buf)}catch(e){}}
+  return t;
+}
+function parsePayPay(t){
+  const rows=parseCSV(t.replace(/^﻿/,""));
+  const hi=rows.findIndex(r=>r.some(c=>/取引日|日時/.test(c))&&r.some(c=>/金額/.test(c)));
+  if(hi<0)return null;
+  const H=rows[hi].map(c=>c.trim());
+  const col=(re,not)=>H.findIndex(h=>re.test(h)&&!(not&&not.test(h)));
+  const cD=col(/取引日|日時/),cO=col(/出金/,/海外/),cI=col(/入金/),cA=col(/^取引金額|^金額/),cK=col(/取引内容/),cS=col(/取引先|店舗名|屋号/),cN=col(/取引番号/),cM=col(/取引方法|支払い方法/);
+  const num=v=>parseInt(String(v||"").replace(/[^\d]/g,""),10)||0;
+  const out=[];
+  for(const r of rows.slice(hi+1)){
+    if(r.length<2)continue;
+    const dm=String(r[cD]||"").match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?/);if(!dm)continue;
+    const date=dm[1]+"-"+pad(dm[2])+"-"+pad(dm[3]);
+    const kind=cK>=0?String(r[cK]):"",shop=cS>=0?String(r[cS]).trim():"";
+    if(/チャージ|ポイント|獲得|取り消し|取消|返金/.test(kind)&&!/受け取/.test(kind))continue;
+    let amt=cO>=0?num(r[cO]):0,type="out";
+    if(!amt&&cI>=0&&num(r[cI])){amt=num(r[cI]);type="in";}
+    if(!amt&&cA>=0)amt=num(r[cA]);
+    if(!amt)continue;
+    const ref="paypay:"+(cN>=0&&r[cN]?String(r[cN]).trim():date+(dm[4]?"T"+dm[4]+dm[5]:"")+":"+shop+":"+amt);
+    const via=cM>=0?String(r[cM]):"";
+    out.push({date,amount:amt,type,shop:shop||(type==="in"?"受け取り":"PayPay"),kind,ref,pay:/カード|クレジット/.test(via)&&!/PayPay残高/.test(via)?"カード":"PayPay"});
+  }
+  return out;
+}
+function drawPP(){
+  const have=new Set(all.map(e=>e.ref).filter(Boolean));
+  ppRows.forEach(r=>r.dup=have.has(r.ref));
+  const cats=[...OUT,...INC];
+  $("pplist").innerHTML=ppRows.map((r,i)=>`<li><input type="checkbox" data-i="${i}" ${r.on&&!r.dup?"checked":""} ${r.dup?"disabled":""} aria-label="${esc(r.shop)} ${r.amount}円"><span class="shop"><small>${+r.date.slice(5,7)}/${+r.date.slice(8)}</small>${esc(r.shop)}</span><span class="num ${r.type==="in"?"in":""}">${r.type==="in"?"+":""}${yen(r.amount)}</span><select data-s="${i}" aria-label="カテゴリ" ${r.dup?"disabled":""}>${cats.map(c=>`<option ${c===r.cat?"selected":""}>${c}</option>`).join("")}</select><span class="dup">${r.dup?"登録済み":r.manual?"手入力済みかも":""}</span></li>`).join("");
+  const n=ppRows.filter(r=>r.on&&!r.dup).length;
+  $("ppgo").hidden=!n;$("ppgo").textContent=`チェックした${n}件を登録`;
+}
+$("pp").addEventListener("click",()=>$("ppf").click());
+$("ppclose").addEventListener("click",()=>{$("ppbox").hidden=true;ppRows=[];});
+$("pplist").addEventListener("change",e=>{
+  const c=e.target.closest("[data-i]");if(c){ppRows[+c.dataset.i].on=c.checked;drawPP();return;}
+  const sl=e.target.closest("[data-s]");if(sl){const r=ppRows[+sl.dataset.s];r.cat=sl.value;r.type=INC.includes(r.cat)?"in":"out";r.touched=true;
+    ppRows.forEach(x=>{if(x!==r&&!x.touched&&shopKey(x.shop)===shopKey(r.shop)&&x.type===r.type)x.cat=r.cat;});drawPP();}
+});
+$("ppf").addEventListener("change",async()=>{
+  const f=$("ppf").files[0];$("ppf").value="";if(!f)return;
+  $("ppbox").hidden=false;$("pplist").innerHTML="";$("ppgo").hidden=true;
+  let rows=null;try{rows=parsePayPay(decodeCSV(await f.arrayBuffer()))}catch(e){}
+  if(!rows){$("ppmsg").textContent="PayPayの取引履歴のCSVとして読めませんでした。ZIPで保存された場合は、中のCSVを取り出して選んでください。";return;}
+  const manual=all.filter(e=>!e.ref&&e.pay==="PayPay");
+  ppRows=rows.map(r=>{
+    const m=manual.some(e=>e.date===r.date&&+e.amount===r.amount);
+    return {...r,cat:r.type==="in"?"収入":guessCat(r.shop),on:!m&&r.type==="out",manual:m};
+  }).sort((a,b)=>b.date.localeCompare(a.date));
+  $("ppmsg").textContent=ppRows.length?`${ppRows.length}件見つかりました。カテゴリを確かめて、登録するものにチェックを入れてください。`:"取り込める支払いが見つかりませんでした。";
+  drawPP();
+});
+$("ppgo").addEventListener("click",()=>{
+  const pick=ppRows.filter(r=>r.on&&!r.dup);let k=0;
+  for(const r of pick){
+    if(r.touched&&r.shop)learned[shopKey(r.shop)]=r.cat;
+    all.push({id:"e"+Date.now().toString(36)+(k++).toString(36)+Math.random().toString(36).slice(2,5),date:r.date,ym:r.date.slice(0,7),y:+r.date.slice(0,4),type:INC.includes(r.cat)?"in":"out",amount:r.amount,pay:r.pay,cat:r.cat,memo:r.shop,ref:r.ref,ts:Date.now()+k});
+  }
+  try{localStorage.setItem(LEARN,JSON.stringify(learned))}catch(e){}
+  lsSave();render();drawPP();
+  toast(`${pick.length}件を登録しました`);
 });
 
 /* ---------- start ---------- */

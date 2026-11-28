@@ -91,6 +91,10 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 .bars i{display:block;height:10px;border-radius:6px;background:var(--acc)}
 .exp{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .exp button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:12px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+#suilist li{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line)}
+#suilist input{width:22px;height:22px;accent-color:var(--acc)}
+#suilist .num{margin-left:auto;font-weight:700}
+#suilist .dup{color:var(--mute);font-size:13px}
 #paste{display:block;width:100%;margin-top:10px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
 .note,#status{font-size:13px;color:var(--mute);margin:8px 0 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,140px);background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;gap:10px;align-items:center;font-size:15px;width:max-content;max-width:calc(100% - 32px);transition:transform .25s;z-index:5}
@@ -119,6 +123,16 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
   </form>
   <div class="opts"><label for="d">日付</label><input type="date" id="d"><span id="need"></span></div>
 </section>
+
+<h2>Suica</h2>
+<div class="exp"><button id="sui" type="button">Suicaのスクショから交通費を取り込む</button></div>
+<input type="file" id="suif" accept="image/*" multiple hidden>
+<div id="suibox" hidden>
+  <p id="suimsg" class="note"></p>
+  <ul id="suilist"></ul>
+  <div class="exp"><button id="suigo" type="button" hidden>交通費として登録</button><button id="suiclose" type="button">閉じる</button></div>
+</div>
+<p class="note">モバイルSuicaの「SF利用履歴」のスクショを選ぶと、乗った日と運賃を読み取ります（チャージ分は入りません）。同じスクショを2回読み込んでも二重になりません。</p>
 
 <h2>カテゴリ別</h2>
 <div class="bars" id="bars"></div>
@@ -220,7 +234,7 @@ $("f").addEventListener("submit",async ev=>{
   const date=$("d").value||today();
   const prev=editing?all.find(x=>x.id===editing):null;
   const memo=MEMO[cat]||prev?$("memo").value.trim():"";
-  const e={id:editing||("e"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),date,ym:date.slice(0,7),y:+date.slice(0,4),type:INC.includes(cat)?"in":"out",amount:n,pay,cat,memo,ts:prev?prev.ts:Date.now()};
+  const e={id:editing||("e"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)),date,ym:date.slice(0,7),y:+date.slice(0,4),type:INC.includes(cat)?"in":"out",amount:n,pay,cat,memo,ts:prev?prev.ts:Date.now(),...(prev&&prev.ref?{ref:prev.ref}:{})};
   try{
     await put(e);
     resetEntry();document.activeElement&&document.activeElement.blur();
@@ -295,7 +309,7 @@ function importText(t){
   const have=new Set(all.map(sig));let n=0,k=0;
   for(const x of incoming){
     if(!x||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!(+x.amount>0))continue;
-    const e={id:x.id||("e"+Date.now().toString(36)+(k++).toString(36)+Math.random().toString(36).slice(2,5)),date:x.date,ym:x.date.slice(0,7),y:+x.date.slice(0,4),type:x.type==="in"?"in":"out",amount:+x.amount,pay:String(x.pay||"PayPay"),cat:String(x.cat||"その他"),memo:String(x.memo||""),ts:+x.ts||Date.now()+k};
+    const e={id:x.id||("e"+Date.now().toString(36)+(k++).toString(36)+Math.random().toString(36).slice(2,5)),date:x.date,ym:x.date.slice(0,7),y:+x.date.slice(0,4),type:x.type==="in"?"in":"out",amount:+x.amount,pay:String(x.pay||"PayPay"),cat:String(x.cat||"その他"),memo:String(x.memo||""),ts:+x.ts||Date.now()+k,...(x.ref?{ref:String(x.ref)}:{})};
     if(have.has(sig(e))||all.some(a=>a.id===e.id))continue;
     have.add(sig(e));all.push(e);n++;
   }
@@ -307,6 +321,60 @@ $("file").addEventListener("change",async()=>{
   const fl=$("file").files[0];$("file").value="";if(!fl)return;
   let t="";try{t=await fl.text()}catch(e){toast("このファイルは読み込めませんでした");return;}
   if(importText(t))$("pastebox").hidden=true;
+});
+
+/* ---------- Suica screenshot ---------- */
+let suiRows=[],ocrW=null;
+function loadTess(){return new Promise((ok,ng)=>{if(window.Tesseract)return ok();const sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";sc.onload=ok;sc.onerror=ng;document.head.appendChild(sc);});}
+function parseSuica(text){
+  const now=new Date(),out=[];let date=null,bal=null;
+  const re=/(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)|[¥￥Y]\s*([\d,]{3,})|([-−—–+＋])\s*([\d,]{2,})/g;let m;
+  while((m=re.exec(text))){
+    if(m[1]){const mo=+m[1],d=+m[2];if(mo<1||mo>12||d<1||d>31)continue;
+      let y=now.getFullYear();if(mo>now.getMonth()+1)y--;date=y+"-"+pad(mo)+"-"+pad(d);}
+    else if(m[3]){bal=m[3].replace(/,/g,"");}
+    else if(date){const n=parseInt(m[5].replace(/,/g,""),10);
+      if(/[+＋]/.test(m[4])){bal=null;continue;}
+      if(n>0&&n<100000)out.push({date,amount:n,bal});bal=null;}
+  }
+  return out;
+}
+function drawSui(){
+  const have=new Set(all.map(e=>e.ref).filter(Boolean));
+  suiRows.forEach(r=>r.dup=have.has(r.ref));
+  $("suilist").innerHTML=suiRows.map((r,i)=>`<li><input type="checkbox" data-i="${i}" ${r.on&&!r.dup?"checked":""} ${r.dup?"disabled":""} aria-label="${r.date} ${r.amount}円"><span>${+r.date.slice(5,7)}/${+r.date.slice(8)}</span><span>電車</span>${r.dup?'<span class="dup">登録済み</span>':""}<span class="num">${yen(r.amount)}</span></li>`).join("");
+  const n=suiRows.filter(r=>r.on&&!r.dup).length;
+  $("suigo").hidden=!n;$("suigo").textContent=`交通費として登録（${n}件）`;
+}
+$("sui").addEventListener("click",()=>$("suif").click());
+$("suiclose").addEventListener("click",()=>{$("suibox").hidden=true;suiRows=[];});
+$("suilist").addEventListener("change",e=>{const c=e.target.closest("[data-i]");if(!c)return;suiRows[+c.dataset.i].on=c.checked;drawSui();});
+$("suif").addEventListener("change",async()=>{
+  const files=[...$("suif").files];$("suif").value="";if(!files.length)return;
+  $("suibox").hidden=false;$("suilist").innerHTML="";$("suigo").hidden=true;
+  $("suimsg").textContent="読み取り中…（初回は準備に少し時間がかかります）";
+  try{
+    await loadTess();
+    if(!ocrW){ocrW=await Tesseract.createWorker("eng");await ocrW.setParameters({tessedit_pageseg_mode:"6"});}
+    const found=[];
+    for(const f of files){const {data}=await ocrW.recognize(f);found.push(...parseSuica(data.text));}
+    const seen=new Map();suiRows=[];
+    for(const r of found){
+      const base=r.bal?`suica:${r.date}:${r.bal}`:`suica:${r.date}:${r.amount}`;
+      let ref=base;if(!r.bal){const c=seen.get(base)||0;seen.set(base,c+1);ref=base+":"+c;}
+      if(suiRows.some(x=>x.ref===ref))continue;
+      suiRows.push({...r,ref,on:true});
+    }
+    suiRows.sort((a,b)=>b.date.localeCompare(a.date));
+    $("suimsg").textContent=suiRows.length?"読み取った運賃です。間違いがあればチェックを外してください。":"運賃が見つかりませんでした。「SF利用履歴」の画面のスクショか確認してください。";
+    drawSui();
+  }catch(e){$("suimsg").textContent="読み取れませんでした。電波のあるところでもう一度試してください。";}
+});
+$("suigo").addEventListener("click",()=>{
+  const pick=suiRows.filter(r=>r.on&&!r.dup);let k=0;
+  for(const r of pick)all.push({id:"e"+Date.now().toString(36)+(k++).toString(36)+Math.random().toString(36).slice(2,5),date:r.date,ym:r.date.slice(0,7),y:+r.date.slice(0,4),type:"out",amount:r.amount,pay:"Suica",cat:"交通費",memo:"電車",ref:r.ref,ts:Date.now()+k});
+  lsSave();render();drawSui();
+  toast(`${pick.length}件を交通費として登録しました（${yen(pick.reduce((s,r)=>s+r.amount,0))}）`);
 });
 
 /* ---------- start ---------- */

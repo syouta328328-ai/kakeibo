@@ -91,6 +91,7 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 .bars i{display:block;height:10px;border-radius:6px;background:var(--acc)}
 .exp{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .exp button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:12px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+#paste{display:block;width:100%;margin-top:10px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
 .note,#status{font-size:13px;color:var(--mute);margin:8px 0 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,140px);background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;gap:10px;align-items:center;font-size:15px;width:max-content;max-width:calc(100% - 32px);transition:transform .25s;z-index:5}
 #toast.on{transform:translate(-50%,0)}
@@ -127,6 +128,10 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 <h2>書き出し・バックアップ</h2>
 <div class="exp"><button id="csv" type="button">1年分をCSVで保存</button><button id="bk" type="button">バックアップを保存</button><button id="imp" type="button">読み込み</button></div>
 <input type="file" id="file" accept=".csv,.json,text/csv,application/json" hidden>
+<div id="pastebox" hidden>
+  <textarea id="paste" rows="5" placeholder="ここにCSVを貼り付け（前の家計簿の「CSVをコピー」で取れます）"></textarea>
+  <div class="exp"><button id="pasteGo" type="button">貼り付けた内容を取り込む</button><button id="fileGo" type="button">ファイルから選ぶ</button></div>
+</div>
 <p class="note">CSVは確定申告や医療費控除の集計に使えます。記録はこのスマホの中に保存されるので、機種変更の前などにときどき「バックアップを保存」してください。「読み込み」ではバックアップや前の家計簿のCSVを取り込めます（同じ記録は二重になりません）。</p>
 <p id="status"></p>
 </div>
@@ -263,7 +268,9 @@ $("bk").addEventListener("click",()=>{
   try{localStorage.setItem(LS+"-bk",today())}catch(e){}
   toast(`全${all.length}件をバックアップしました`);
 });
-$("imp").addEventListener("click",()=>$("file").click());
+$("imp").addEventListener("click",()=>{$("pastebox").hidden=!$("pastebox").hidden;if(!$("pastebox").hidden)$("paste").focus();});
+$("fileGo").addEventListener("click",()=>$("file").click());
+$("pasteGo").addEventListener("click",()=>{const t=$("paste").value;if(!t.trim()){toast("先にCSVを貼り付けてください");return;}if(importText(t)){$("paste").value="";$("pastebox").hidden=true;}});
 function parseCSV(t){
   const rows=[];let row=[],f="",i=0,inq=false;
   t=t.replace(/^\ufeff/,"");
@@ -276,17 +283,15 @@ function parseCSV(t){
   return rows;
 }
 const sig=e=>[e.date,e.type,e.amount,e.pay,e.cat,e.memo||""].join("|");
-$("file").addEventListener("change",async()=>{
-  const fl=$("file").files[0];$("file").value="";if(!fl)return;
+function importText(t){
   let incoming=[];
   try{
-    const t=await fl.text();
     if(/^\s*[{[]/.test(t)){const j=JSON.parse(t);incoming=(Array.isArray(j)?j:j.entries)||[];}
     else{
-      const rows=parseCSV(t).filter(r=>r.length>=3&&/^\d{4}-\d{2}-\d{2}$/.test(r[0]));
-      incoming=rows.map(r=>({date:r[0],type:r[1]==="収入"?"in":"out",amount:parseInt(r[2],10)||0,pay:r[3]||"PayPay",cat:r[4]||"その他",memo:r[5]||""}));
+      const rows=parseCSV(t.trim()+"\n").filter(r=>r.length>=3&&/^\d{4}-\d{2}-\d{2}$/.test(r[0].trim()));
+      incoming=rows.map(r=>({date:r[0].trim(),type:r[1]==="収入"?"in":"out",amount:parseInt(String(r[2]).replace(/[^\d]/g,""),10)||0,pay:r[3]||"PayPay",cat:r[4]||"その他",memo:r[5]||""}));
     }
-  }catch(e){toast("このファイルは読み込めませんでした");return;}
+  }catch(e){toast("この内容は読み込めませんでした");return false;}
   const have=new Set(all.map(sig));let n=0,k=0;
   for(const x of incoming){
     if(!x||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!(+x.amount>0))continue;
@@ -295,7 +300,13 @@ $("file").addEventListener("change",async()=>{
     have.add(sig(e));all.push(e);n++;
   }
   if(n){lsSave();render();}
-  toast(n?`${n}件を読み込みました`:"新しい記録はありませんでした");
+  toast(n?`${n}件を読み込みました`:(incoming.length?"新しい記録はありませんでした":"記録が見つかりませんでした"));
+  return n>0||incoming.length>0;
+}
+$("file").addEventListener("change",async()=>{
+  const fl=$("file").files[0];$("file").value="";if(!fl)return;
+  let t="";try{t=await fl.text()}catch(e){toast("このファイルは読み込めませんでした");return;}
+  if(importText(t))$("pastebox").hidden=true;
 });
 
 /* ---------- start ---------- */

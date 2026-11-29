@@ -325,7 +325,14 @@ const sig=e=>[e.date,e.type,e.amount,e.pay,e.cat,e.memo||""].join("|");
 function importText(t){
   let incoming=[];
   try{
-    if(/^\s*[{[]/.test(t)){const j=JSON.parse(t);incoming=(Array.isArray(j)?j:j.entries)||[];}
+    if(/^\s*[{[]/.test(t)){const j=JSON.parse(t);
+      if(j&&j.shops&&typeof j.shops==="object"&&!Array.isArray(j.shops)){
+        let m=0;const cats=[...OUT,...INC];
+        for(const [b,c] of Object.entries(j.shops)){const k=shopKey(String(b));if(k&&cats.includes(c)){learned[k]=c;m++;}}
+        try{localStorage.setItem(LEARN,JSON.stringify(learned))}catch(e){}
+        toast(`仕分けルールを${m}件読み込みました`);return true;
+      }
+      incoming=(Array.isArray(j)?j:j.entries)||[];}
     else{
       const rows=parseCSV(t.trim()+"\n").filter(r=>r.length>=3&&/^\d{4}-\d{2}-\d{2}$/.test(r[0].trim()));
       incoming=rows.map(r=>({date:r[0].trim(),type:r[1]==="収入"?"in":"out",amount:parseInt(String(r[2]).replace(/[^\d]/g,""),10)||0,pay:r[3]||"PayPay",cat:r[4]||"その他",memo:r[5]||""}));

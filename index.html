@@ -259,7 +259,12 @@ $("f").addEventListener("submit",async ev=>{
     await put(e);
     resetEntry();document.activeElement&&document.activeElement.blur();
     const where=e.ym!==ym?`（${+e.date.slice(5,7)}/${+e.date.slice(8)}）`:"";
-    toast(`${prev?"更新":"記録"}：${e.type==="in"?"+":""}${yen(e.amount)} ${e.pay} ${e.cat}${where}`,prev?()=>put(prev):()=>del(e.id));
+    let learnMsg="";
+    if(prev&&prev.cat!==e.cat&&prev.ref&&/^(ppn|paypay):/.test(prev.ref)&&e.memo&&shopKey(e.memo)){
+      learned[shopKey(e.memo)]=e.cat;try{localStorage.setItem(LEARN,JSON.stringify(learned))}catch(err){}
+      learnMsg=`（次から「${e.memo.trim().split(/\s+/)[0]}」は${e.cat}）`;
+    }
+    toast(`${prev?"更新":"記録"}：${e.type==="in"?"+":""}${yen(e.amount)} ${e.pay} ${e.cat}${where}${learnMsg}`,prev?()=>put(prev):()=>del(e.id));
   }catch(err){toast("保存できませんでした（"+(err&&err.code||"エラー")+"）");}
 });
 $("list").addEventListener("click",async ev=>{

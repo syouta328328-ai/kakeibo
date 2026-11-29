@@ -521,6 +521,7 @@ function fromURL(){
 /* ---------- start ---------- */
 $("d").value=today();
 all=lsLoad();drawEntry();render();fromURL();
+window.addEventListener("hashchange",fromURL);
 try{const ln=localStorage.getItem(LS+"-lastnotice");if(ln){$("lastn").hidden=false;$("lastn").textContent="最後に受け取った通知："+ln;}}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));

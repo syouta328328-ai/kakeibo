@@ -142,6 +142,8 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 </div>
 <p class="note">PayPayアプリの「取引履歴 → 取引履歴のダウンロード」で取ったCSVを選ぶと、お店の名前からカテゴリを自動で振り分けます。カテゴリを直したお店は次から覚えます。手入力済みらしいものは最初からチェックを外してあります。</p>
 
+<p class="note" id="lastn" hidden></p>
+
 <h2>Suica</h2>
 <div class="exp"><button id="sui" type="button">Suicaのスクショから交通費を取り込む</button></div>
 <input type="file" id="suif" accept="image/*" multiple hidden>
@@ -481,9 +483,43 @@ $("ppgo").addEventListener("click",()=>{
   toast(`${pick.length}件を登録しました`);
 });
 
+/* ---------- PayPay notification (via URL) ---------- */
+function parseNotice(txt){
+  const t=txt.normalize("NFKC").replace(/\s+/g," ").trim();
+  const m=t.match(/([\d,]+)\s*円/)||t.match(/[¥]\s*([\d,]+)/);
+  const amount=m?parseInt(m[1].replace(/,/g,""),10)||0:0;
+  let shop="";
+  const q=t.match(/[「『]([^」』]{1,40})[」』]/);
+  const a=t.match(/(?:支払い?先|お店|店舗|加盟店)\s*[:：]?\s*([^\s,、。]{1,40})/);
+  const d=t.match(/(?:^|[、。!！]\s*)([^、。:：!！]{1,40}?)\s*で\s*(?:[\d,]+\s*円|¥)/);
+  shop=(q&&q[1])||(a&&a[1])||(d&&d[1])||"";
+  shop=shop.replace(/^(PayPay|ペイペイ)\s*/,"").trim();
+  const income=/受け取|受取|入金|送られ/.test(t)&&!/支払/.test(t);
+  return {amount,shop,income,text:t};
+}
+function fromURL(){
+  let p;try{p=new URLSearchParams(location.search)}catch(e){return}
+  const title=p.get("t")||"",body=[p.get("b"),p.get("pp")].filter(Boolean).join(" ");
+  if(!title&&!body)return;
+  try{history.replaceState(null,"",location.pathname)}catch(e){}
+  let n=parseNotice(body||title);
+  if(!(n.amount>0)&&body&&title){const m=parseNotice(title+" "+body);n={...m,shop:n.shop||m.shop};}
+  if(/受け取|受取|入金|送られ/.test(title)&&!/支払/.test(title))n.income=true;
+  if(!(n.amount>0)){toast("通知から金額が読み取れませんでした");try{localStorage.setItem(LS+"-lastnotice",n.text)}catch(e){}return;}
+  const now=new Date(),date=today();
+  const ref="ppn:"+date+"T"+pad(now.getHours())+pad(now.getMinutes())+":"+n.amount+":"+key(n.shop);
+  if(all.some(e=>e.ref===ref))return;
+  const cat=n.income?"収入":guessCat(n.shop||n.text);
+  const e={id:"e"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),date,ym:date.slice(0,7),y:+date.slice(0,4),type:n.income?"in":"out",amount:n.amount,pay:"PayPay",cat,memo:n.shop||"PayPay",ref,ts:Date.now()};
+  all.push(e);lsSave();ym=date.slice(0,7);render();
+  try{localStorage.setItem(LS+"-lastnotice",n.text)}catch(err){}
+  toast(`自動記録：${yen(e.amount)} ${e.memo} → ${e.cat}`,()=>del(e.id));
+}
+
 /* ---------- start ---------- */
 $("d").value=today();
-all=lsLoad();drawEntry();render();
+all=lsLoad();drawEntry();render();fromURL();
+try{const ln=localStorage.getItem(LS+"-lastnotice");if(ln){$("lastn").hidden=false;$("lastn").textContent="最後に受け取った通知："+ln;}}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 }

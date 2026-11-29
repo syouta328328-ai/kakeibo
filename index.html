@@ -505,6 +505,8 @@ function fromURL(){
   let n=parseNotice(body||title);
   if(!(n.amount>0)&&body&&title){const m=parseNotice(title+" "+body);n={...m,shop:n.shop||m.shop};}
   if(/受け取|受取|入金|送られ/.test(title)&&!/支払/.test(title))n.income=true;
+  const all2=(title+" "+body).normalize("NFKC");
+  if(/チャージ|ポイント|付与|獲得|有効期限|キャンペーン|クーポン|商品券|ログイン/.test(all2)&&!/支払/.test(all2)){try{localStorage.setItem(LS+"-lastnotice",all2)}catch(e){}return;}
   if(!(n.amount>0)){toast("通知から金額が読み取れませんでした");try{localStorage.setItem(LS+"-lastnotice",n.text)}catch(e){}return;}
   const now=new Date(),date=today();
   const ref="ppn:"+date+"T"+pad(now.getHours())+pad(now.getMinutes())+":"+n.amount+":"+key(n.shop);

@@ -498,7 +498,7 @@ function parseNotice(txt){
   return {amount,shop,income,text:t};
 }
 function fromURL(){
-  let p;try{p=new URLSearchParams(location.search)}catch(e){return}
+  let p;try{const h=location.hash.slice(1);p=new URLSearchParams(/(^|&)(t|b|pp)=/.test(h)?h:location.search)}catch(e){return}
   const title=p.get("t")||"",body=[p.get("b"),p.get("pp")].filter(Boolean).join(" ");
   if(!title&&!body)return;
   try{history.replaceState(null,"",location.pathname)}catch(e){}

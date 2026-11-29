@@ -103,6 +103,7 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 #pplist .num.in{color:var(--in)}
 #pplist select{font:inherit;font-size:14px;min-height:36px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);padding:0 6px;justify-self:start}
 #pplist .dup{color:var(--mute);font-size:12px;text-align:right}
+.cform input{display:block;width:100%;margin-top:8px;font:inherit;font-size:16px;height:48px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
 #paste{display:block;width:100%;margin-top:10px;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
 .note,#status{font-size:13px;color:var(--mute);margin:8px 0 0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,140px);background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;gap:10px;align-items:center;font-size:15px;width:max-content;max-width:calc(100% - 32px);transition:transform .25s;z-index:5}
@@ -158,6 +159,17 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 <div class="bars" id="bars"></div>
 <h2>明細 <span style="font-weight:400;font-size:13px">（タップで編集）</span></h2>
 <div id="list"></div>
+
+<h2>クラウド保存（機種変更対策）</h2>
+<div id="cloud">
+  <p id="cstat" class="note">準備中…</p>
+  <form id="cform" class="cform" hidden autocomplete="on">
+    <input id="cemail" type="email" autocomplete="email" placeholder="メールアドレス" required>
+    <input id="cpass" type="password" autocomplete="current-password" placeholder="パスワード（6文字以上）" minlength="6" required>
+    <div class="exp"><button id="clogin" type="submit">ログイン</button><button id="csignup" type="button">はじめて登録</button></div>
+  </form>
+  <div class="exp" id="cacts" hidden><button id="csync" type="button">今すぐ同期</button><button id="clogout" type="button">ログアウト</button></div>
+</div>
 
 <h2>書き出し・バックアップ</h2>
 <div class="exp"><button id="csv" type="button">1年分をCSVで保存</button><button id="bk" type="button">バックアップを保存</button><button id="imp" type="button">読み込み</button></div>
@@ -226,7 +238,7 @@ function render(){
 
 /* ---------- storage ---------- */
 function lsLoad(){try{return JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){return []}}
-function lsSave(){try{localStorage.setItem(LS,JSON.stringify(all));return true}catch(e){toast("保存できませんでした（容量がいっぱいかもしれません）");return false}}
+function lsSave(){try{localStorage.setItem(LS,JSON.stringify(all));scheduleSync();return true}catch(e){toast("保存できませんでした（容量がいっぱいかもしれません）");return false}}
 function watch(){render();}
 async function put(e){all=all.filter(x=>x.id!==e.id);all.push(e);lsSave();render();}
 async function del(id){all=all.filter(x=>x.id!==id);lsSave();render();}
@@ -330,7 +342,7 @@ function importText(t){
         let m=0;const cats=[...OUT,...INC];
         for(const [b,c] of Object.entries(j.shops)){const k=shopKey(String(b));if(k&&cats.includes(c)){learned[k]=c;m++;}}
         try{localStorage.setItem(LEARN,JSON.stringify(learned))}catch(e){}
-        toast(`仕分けルールを${m}件読み込みました`);return true;
+        scheduleSync();toast(`仕分けルールを${m}件読み込みました`);return true;
       }
       incoming=(Array.isArray(j)?j:j.entries)||[];}
     else{
@@ -530,12 +542,100 @@ function fromURL(){
   toast(`自動記録：${yen(e.amount)} ${e.memo} → ${e.cat}`,()=>del(e.id));
 }
 
+/* ---------- cloud sync (Supabase) ---------- */
+const SB_URL="https://bzhmyvyiknmlvyyurqoy.supabase.co",SB_KEY="sb_publishable_JwUMedu9G1H8e1MWNHtzNQ_K8GpTRu0";
+const SYNC=LS+"-sync";
+let sb=null,sess=null,syncing=false,syncAgain=false,syncT=null;
+const fnv=t=>{let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)>>>0}return h.toString(36)};
+function sstate(){try{return JSON.parse(localStorage.getItem(SYNC)||"null")||{e:{},r:{},pull:null,pullR:null}}catch(e){return {e:{},r:{},pull:null,pullR:null}}}
+function sstateSave(st){try{localStorage.setItem(SYNC,JSON.stringify(st))}catch(e){}}
+function cstat(t){$("cstat").textContent=t;}
+function scheduleSync(){if(!sess)return;clearTimeout(syncT);syncT=setTimeout(sync,1500);}
+function loadSB(){return new Promise((ok,ng)=>{if(window.supabase)return ok();const sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js";sc.onload=ok;sc.onerror=ng;document.head.appendChild(sc);});}
+async function sync(){
+  if(!sb||!sess)return;
+  if(syncing){syncAgain=true;return}
+  syncing=true;cstat("同期中…");
+  try{
+    const st=sstate(),uid=sess.user.id;
+    // push entries
+    const ups=[],ids=new Set();
+    for(const e of all){ids.add(e.id);const h=fnv(JSON.stringify(e));if(st.e[e.id]!==h)ups.push({user_id:uid,id:e.id,data:e,deleted:false,_h:h});}
+    for(const id of Object.keys(st.e))if(!ids.has(id))ups.push({user_id:uid,id,data:{},deleted:true,_h:null});
+    for(let i=0;i<ups.length;i+=400){
+      const part=ups.slice(i,i+400);
+      const {error}=await sb.from("entries").upsert(part.map(({_h,...x})=>x),{onConflict:"user_id,id"});
+      if(error)throw error;
+      for(const x of part){if(x._h)st.e[x.id]=x._h;else delete st.e[x.id];}
+      sstateSave(st);
+    }
+    // push rules
+    const rups=[];
+    for(const [k,c] of Object.entries(learned))if(st.r[k]!==c)rups.push({user_id:uid,shop:k,cat:c});
+    if(rups.length){const {error}=await sb.from("shop_rules").upsert(rups,{onConflict:"user_id,shop"});if(error)throw error;for(const x of rups)st.r[x.shop]=x.cat;sstateSave(st);}
+    // pull entries
+    let changed=false;
+    for(;;){
+      let q=sb.from("entries").select("id,data,deleted,updated_at").order("updated_at",{ascending:true}).limit(1000);
+      if(st.pull)q=q.gt("updated_at",st.pull);
+      const {data,error}=await q;if(error)throw error;
+      if(!data.length)break;
+      for(const row of data){
+        const local=all.findIndex(x=>x.id===row.id);
+        if(row.deleted){if(local>=0){all.splice(local,1);changed=true}delete st.e[row.id];}
+        else if(row.data&&row.data.date){const h=fnv(JSON.stringify(row.data));if(local<0||fnv(JSON.stringify(all[local]))!==h){if(local>=0)all[local]=row.data;else all.push(row.data);changed=true}st.e[row.id]=h;}
+        st.pull=row.updated_at;
+      }
+      sstateSave(st);if(data.length<1000)break;
+    }
+    // pull rules
+    {let q=sb.from("shop_rules").select("shop,cat,updated_at").order("updated_at",{ascending:true}).limit(5000);
+     if(st.pullR)q=q.gt("updated_at",st.pullR);
+     const {data,error}=await q;if(error)throw error;
+     for(const row of data){learned[row.shop]=row.cat;st.r[row.shop]=row.cat;st.pullR=row.updated_at;}
+     if(data.length){try{localStorage.setItem(LEARN,JSON.stringify(learned))}catch(e){}sstateSave(st);}}
+    if(changed){try{localStorage.setItem(LS,JSON.stringify(all))}catch(e){}render();}
+    const d=new Date();cstat(`同期済み ${pad(d.getHours())}:${pad(d.getMinutes())}（${sess.user.email}）・全${all.length}件`);
+  }catch(err){cstat("同期できませんでした："+(err&&err.message||"通信エラー")+"（電波のある所で自動で再試行します）");}
+  finally{syncing=false;if(syncAgain){syncAgain=false;scheduleSync();}}
+}
+function showAuth(){
+  $("cform").hidden=!!sess;$("cacts").hidden=!sess;
+  if(!sess)cstat("ログインすると、記録と仕分けルールがクラウドにも保存されます。機種変更しても、新しいスマホでログインすれば全部戻ります。");
+}
+async function initCloud(){
+  try{await loadSB();}catch(e){cstat("オフラインのため、クラウドにはつながっていません（記録はこのスマホに保存されます）");return;}
+  sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:LS+"-auth"}});
+  const {data}=await sb.auth.getSession();sess=data.session;showAuth();if(sess)sync();
+  sb.auth.onAuthStateChange((ev,s)=>{const was=!!sess;sess=s;showAuth();if(s&&!was)sync();});
+}
+$("cform").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(!sb)return;
+  cstat("ログイン中…");
+  const {error}=await sb.auth.signInWithPassword({email:$("cemail").value.trim(),password:$("cpass").value});
+  if(error)cstat(/confirm/i.test(error.message)?"メールの確認がまだです。届いたメールのリンクを開いてから、もう一度ログインしてください。":"ログインできませんでした："+error.message);
+});
+$("csignup").addEventListener("click",async()=>{
+  if(!sb)return;const email=$("cemail").value.trim(),password=$("cpass").value;
+  if(!email||password.length<6){cstat("メールアドレスと6文字以上のパスワードを入れてください");return;}
+  cstat("登録中…");
+  const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});
+  if(error){cstat("登録できませんでした："+error.message);return;}
+  if(!data.session)cstat("確認メールを送りました。メールのリンクを開いてから、ここでログインしてください。");
+});
+$("csync").addEventListener("click",()=>sync());
+$("clogout").addEventListener("click",async()=>{if(!sb)return;await sb.auth.signOut();try{localStorage.removeItem(SYNC)}catch(e){}sess=null;showAuth();toast("ログアウトしました（このスマホの記録はそのまま残ります）");});
+window.addEventListener("online",scheduleSync);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")scheduleSync();});
+setInterval(()=>{if(document.visibilityState==="visible")sync()},5*60*1000);
+
 /* ---------- start ---------- */
 $("d").value=today();
 all=lsLoad();drawEntry();render();fromURL();
 window.addEventListener("hashchange",fromURL);
 try{const ln=localStorage.getItem(LS+"-lastnotice");if(ln){$("lastn").hidden=false;$("lastn").textContent="最後に受け取った通知："+ln;}}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+initCloud();
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 }
 </script>

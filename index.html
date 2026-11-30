@@ -335,6 +335,7 @@ function parseCSV(t){
 }
 const sig=e=>[e.date,e.type,e.amount,e.pay,e.cat,e.memo||""].join("|");
 function importText(t){
+  if(/取引日/.test(t)&&/取引先/.test(t)&&/取引内容/.test(t)){openPayPay(t);return true;}
   let incoming=[];
   try{
     if(/^\s*[{[]/.test(t)){const j=JSON.parse(t);
@@ -486,7 +487,12 @@ $("pplist").addEventListener("change",e=>{
 $("ppf").addEventListener("change",async()=>{
   const f=$("ppf").files[0];$("ppf").value="";if(!f)return;
   $("ppbox").hidden=false;$("pplist").innerHTML="";$("ppgo").hidden=true;
-  let rows=null;try{rows=parsePayPay(decodeCSV(await f.arrayBuffer()))}catch(e){}
+  let txt="";try{txt=decodeCSV(await f.arrayBuffer())}catch(e){}
+  openPayPay(txt);
+});
+function openPayPay(txt){
+  $("ppbox").hidden=false;$("pplist").innerHTML="";$("ppgo").hidden=true;
+  let rows=null;try{rows=parsePayPay(txt)}catch(e){}
   if(!rows){$("ppmsg").textContent="PayPayの取引履歴のCSVとして読めませんでした。ZIPで保存された場合は、中のCSVを取り出して選んでください。";return;}
   const manual=all.filter(e=>!e.ref&&e.pay==="PayPay");
   ppRows=rows.map(r=>{
@@ -495,7 +501,8 @@ $("ppf").addEventListener("change",async()=>{
   }).sort((a,b)=>b.date.localeCompare(a.date));
   $("ppmsg").textContent=ppRows.length?`${ppRows.length}件見つかりました。カテゴリを確かめて、登録するものにチェックを入れてください。`:"取り込める支払いが見つかりませんでした。";
   drawPP();
-});
+  $("ppbox").scrollIntoView({block:"start"});
+}
 $("ppgo").addEventListener("click",()=>{
   const pick=ppRows.filter(r=>r.on&&!r.dup);let k=0;
   for(const r of pick){

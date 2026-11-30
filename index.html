@@ -135,7 +135,7 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 
 <h2>PayPay</h2>
 <div class="exp"><button id="pp" type="button">PayPayの取引履歴CSVを取り込む</button></div>
-<input type="file" id="ppf" accept=".csv,text/csv,text/comma-separated-values" hidden>
+<input type="file" id="ppf" hidden>
 <div id="ppbox" hidden>
   <p id="ppmsg" class="note"></p>
   <ul id="pplist"></ul>
@@ -173,7 +173,7 @@ li.e .x{font:inherit;border:0;background:transparent;width:40px;height:40px;bord
 
 <h2>書き出し・バックアップ</h2>
 <div class="exp"><button id="csv" type="button">1年分をCSVで保存</button><button id="bk" type="button">バックアップを保存</button><button id="imp" type="button">読み込み</button></div>
-<input type="file" id="file" accept=".csv,.json,text/csv,application/json" hidden>
+<input type="file" id="file" hidden>
 <div id="pastebox" hidden>
   <textarea id="paste" rows="5" placeholder="ここにCSVを貼り付け（前の家計簿の「CSVをコピー」で取れます）"></textarea>
   <div class="exp"><button id="pasteGo" type="button">貼り付けた内容を取り込む</button><button id="fileGo" type="button">ファイルから選ぶ</button></div>
